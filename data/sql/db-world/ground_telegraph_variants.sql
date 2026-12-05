@@ -1017,3 +1017,18 @@ INSERT INTO `gameobjectdisplayinfo_dbc` (`ID`,`ModelName`,`GeoBoxMinX`,`GeoBoxMi
 (9949,'Spells\\Telegraph\\tg_line40_f_35.mdx',-2.4,-0.56,-0.1,42.4,0.56,0.1),
 (9950,'Spells\\Telegraph\\tg_line40_f_40.mdx',-2.4,-0.56,-0.1,42.4,0.56,0.1),
 (9951,'Spells\\Telegraph\\tg_line40_f_50.mdx',-2.4,-0.56,-0.1,42.4,0.56,0.1);
+-- Detection ring creature 9530997 (display 99000 = tg_ring_d, client rows in CreatureDisplayInfo / CreatureModelData).
+DELETE FROM `creature_template_model` WHERE `CreatureID` = 9530997;
+DELETE FROM `creature_template_movement` WHERE `CreatureId` = 9530997;
+DELETE FROM `creature_template` WHERE `entry` = 9530997;
+DROP TEMPORARY TABLE IF EXISTS `tmp_ground_telegraph_ring`;
+CREATE TEMPORARY TABLE `tmp_ground_telegraph_ring` LIKE `creature_template`;
+INSERT INTO `tmp_ground_telegraph_ring` SELECT * FROM `creature_template` WHERE `entry` = 15214;
+UPDATE `tmp_ground_telegraph_ring` SET `entry` = 9530997, `name` = 'Detection Ring', `subname` = '', `flags_extra` = `flags_extra` & ~128, `unit_flags` = `unit_flags` | 2 | 33554432, `AIName` = '', `ScriptName` = 'npc_ground_telegraph_ring';
+INSERT INTO `creature_template` SELECT * FROM `tmp_ground_telegraph_ring`;
+DROP TEMPORARY TABLE `tmp_ground_telegraph_ring`;
+INSERT INTO `creature_template_model` (`CreatureID`, `Idx`, `CreatureDisplayID`, `DisplayScale`, `Probability`, `VerifiedBuild`) VALUES (9530997, 0, 99000, 1, 1, 0);
+INSERT INTO `creature_template_movement` (`CreatureId`, `Ground`, `Swim`, `Flight`, `Rooted`, `Chase`, `Random`, `InteractionPauseTimer`) VALUES (9530997, 1, 0, 0, 0, 0, 0, NULL);
+-- the core refuses a creature whose display has no creature_model_info row
+DELETE FROM `creature_model_info` WHERE `DisplayID` = 99000;
+INSERT INTO `creature_model_info` (`DisplayID`, `BoundingRadius`, `CombatReach`, `Gender`, `DisplayID_Other_Gender`, `VerifiedBuild`) VALUES (99000, 0.1, 0.1, 2, 0, 0);

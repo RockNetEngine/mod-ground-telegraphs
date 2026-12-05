@@ -14,7 +14,8 @@
  * erupt single per mark, donut / dance ring), 1 wave (rows sweeping out over `visual_pace` ms), 2 scatter (points over the
  * area at random moments within the pace), 3 single (the centre of each mark; nova: visual_scale is for a 10 yd radius),
  * 4 ring (points on the ring), 5 spokes (default for donut / dance rings: radial lines of bursts across the ring, a few
- * seed spokes first, then a wave both ways to the next seed, all within the pace); nova_kit = the discs of a dance. beam_spell = a beam along a line, or a missile
+ * seed spokes first, then a wave both ways to the next seed, all within the pace), 6 art (1.2: one kit at the cone's apex,
+ * turned along the cone and scaled by visual_scale: cone art such as the shockwave sweeps); nova_kit = the discs of a dance. beam_spell = a beam along a line, or a missile
  * from the boss onto each erupt mark, landing on the hit. Bosses send no attack text (it spammed long fights).
  */
 #include "ground_telegraph.h"
@@ -58,7 +59,8 @@ namespace
         VIS_SCATTER  = 2,
         VIS_SINGLE   = 3,
         VIS_RING     = 4,
-        VIS_SPOKES   = 5
+        VIS_SPOKES   = 5,
+        VIS_ART      = 6
     };
 
     constexpr uint32 DEFAULT_VISUAL_CASTER = 9530999;   // creature from the module SQL (invisible display 11686)
@@ -78,7 +80,7 @@ namespace
     struct Boss
     {
         uint32 entry = 0, yieldPct = 0, visualCaster = 0, deathSummon = 0, deathDespawnS = 900, walker = 0;
-        bool melee = false;
+        bool melee = false, yieldHome = false;
         float chaseDist = 0.0f, dx = 0, dy = 0, dz = 0, dorient = 0, wx = 0, wy = 0, wz = 0;
         std::string yieldSay, walkerSay;
     };
@@ -116,7 +118,7 @@ namespace
         sBosses.clear();
         sLoaded = true;
         if (QueryResult r = WorldDatabase.Query("SELECT entry, melee, chase_dist, yield_pct, yield_say, visual_caster, death_summon, "
-            "death_x, death_y, death_z, death_o, death_despawn_s, walker_entry, walker_x, walker_y, walker_z, walker_say FROM ground_telegraph_boss"))
+            "death_x, death_y, death_z, death_o, death_despawn_s, walker_entry, walker_x, walker_y, walker_z, walker_say, yield_home FROM ground_telegraph_boss"))
         {
             do
             {
@@ -139,6 +141,7 @@ namespace
                 b.wy = f[14].Get<float>();
                 b.wz = f[15].Get<float>();
                 b.walkerSay = f[16].Get<std::string>();
+                b.yieldHome = f[17].Get<uint8>() != 0;
                 sBosses[b.entry] = b;
             } while (r->NextRow());
         }
@@ -219,6 +222,7 @@ public:
         std::vector<ObjectGuid> _guids;
         std::vector<ObjectGuid> _kitCasters;                // invisible casters of the visuals still to play
         int32 _pending = -1;                                // index of the attack on the ground, -1 = none
+        bool _held = false;                                 // 1.2: a melee / chasing boss stands still while its marks are down
         int32 _casting = -1;                                // index of a cast attack being cast, -1 = none
         uint32 _eruptIn = 0, _faceIn = 0;
         float _ang = 0.0f;
@@ -236,6 +240,11 @@ public:
             _guids.clear();
             _marks.clear();
             _pending = -1;
+            if (_held)   // 1.2: the hold for the marks ends with them
+            {
+                _held = false;
+                me->SetControlled(false, UNIT_STATE_ROOT);
+            }
         }
 
         // visuals not played yet (evade, death, yield): their casters go, so the scheduled kits find nothing
@@ -312,7 +321,7 @@ public:
         }
 
         // yield_pct: at that health the fight is over. Players within 40 yd get the kill credit of the entry, the boss says
-        // yield_say, turns friendly and leaves after 5 s (back after 30 s). For sparring / training bosses.
+        // yield_say, turns friendly and leaves after 5 s (back after 30 s); yield_home 1 = walks home instead. For sparring bosses.
         void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellSchoolMask /*school*/) override
         {
             Boss const* b = Row();
@@ -345,6 +354,16 @@ public:
             if (!b.yieldSay.empty())
                 me->Say(b.yieldSay, LANG_UNIVERSAL);
             me->CombatStop(true);
+            if (b.yieldHome)   // 1.2: walk home and be itself again (template faction and npc flags), no despawn
+            {
+                me->SetFaction(me->GetCreatureTemplate()->faction);
+                me->ReplaceAllNpcFlags(NPCFlags(me->GetCreatureTemplate()->npcflag));
+                float hx, hy, hz, ho;   // home = its spawn point (a waypoint walk moves the home position along)
+                me->GetRespawnPosition(hx, hy, hz, &ho);
+                me->SetHomePosition(hx, hy, hz, ho);
+                EnterEvadeMode(EVADE_REASON_OTHER);
+                return;
+            }
             me->SetFaction(35);
             me->SetImmuneToPC(true);
             me->SetReactState(REACT_PASSIVE);
@@ -400,8 +419,11 @@ public:
                 case ATK_LINE:
                 case ATK_CONE:
                     m.shape = a.shape == ATK_LINE ? GroundTelegraph::SHAPE_LINE : GroundTelegraph::SHAPE_CONE;
-                    m.x += reach * std::cos(_ang);   // from the boss's edge
-                    m.y += reach * std::sin(_ang);
+                    if (!Melee())   // a caster: from the boss's edge. 1.2 (play test 2026-11-29): a melee boss's player stands at that
+                    {               // edge, so the cone seemed to start at the player; it starts under the boss instead
+                        m.x += reach * std::cos(_ang);
+                        m.y += reach * std::sin(_ang);
+                    }
                     m.size = a.size > 0.0f ? a.size : 40.0f;
                     m.param = a.param > 0.0f ? a.param : (a.shape == ATK_LINE ? 2.0f : 60.0f);
                     Draw(m);
@@ -447,6 +469,14 @@ public:
                     return;
             }
             _pending = int32(i);
+            if (Melee() || ChaseDist() > 0.0f)
+            {
+                // 1.2 (play test 2026-11-29): a melee boss chased the player while the mark stayed where it was drawn, so the
+                // mark ended up behind the player. It stands still (facing the target) until the hit.
+                me->StopMoving();
+                me->SetControlled(true, UNIT_STATE_ROOT);
+                _held = true;
+            }
             // the fill of the model actually drawn (the nearest duration in the grid), then a short beat while it is full
             _eruptIn = _marks.empty() ? a.delayMs : GroundTelegraph::HitMs(_marks.front());
             if (!_marks.empty())
@@ -567,6 +597,9 @@ public:
                         add(mid, 2.0f * float(M_PI) * float(k) / float(n), urand(0, pace), sc);
                     break;
                 }
+                case VIS_ART:   // one model from the apex along the mark (cone art); scale = visual_scale
+                    out.push_back({ m.x, m.y, wedge ? m.facing : 0.0f, sc, 0, a.visualKit, a.visualZoff });
+                    break;
                 default:   // VIS_SINGLE: the centre; a nova attack scales it with its radius (visual_scale = at 10 yd)
                     add(0.0f, 0.0f, a.shape == ATK_ERUPT ? urand(0, pace) : 0, a.shape == ATK_NOVA ? sc * m.size / 10.0f : sc);
                     break;
@@ -707,7 +740,7 @@ public:
                         if ((*rows)[k].id == a.next)
                             follow = int32(k);
             }
-            Clear();   // the marks go at once (no fade), in the same update as the hit and the first bursts
+            Clear();   // the marks go at once (no fade), in the same update as the hit and the first bursts (ends the hold)
             if (follow >= 0 && me->IsAlive() && me->GetVictim())
                 Start(uint32(follow));   // the dance: the next attack goes down at once
         }

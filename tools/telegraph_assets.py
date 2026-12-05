@@ -12,6 +12,13 @@ scale); a donut's fill fades in instead (a growing ring would paint its safe mid
 
 Variants = shapes x 2 colours (hostile orange-red, friendly green) x fill durations; edit the grid below.
 
+Detection ring (1.2): one more model, tg_ring_d: only a thin blue rim, static (no fill), for a creature that follows a
+watcher (stealth detection radius, like retail). It is a CREATURE display: with --creature-base <dir> (a folder holding
+the client's current CreatureDisplayInfo.dbc and CreatureModelData.dbc) the tool also writes those two files with one row
+each added (or replaced): DBFilesClient/CreatureDisplayInfo.dbc and CreatureModelData.dbc. The SQL adds the ring
+creature (creature_template --ring-entry, ScriptName npc_ground_telegraph_ring). The server needs both rows in its own
+dbc folder too (the core reads creature displays from its DBC files): copy or merge them there.
+
 Usage:
     pip install pillow
     python3 telegraph_assets.py --base <client GameObjectDisplayInfo.dbc> --out out/
@@ -49,6 +56,8 @@ SHAPES = (
 )
 COLOURS = {"h": (1.0, 0.42, 0.12),   # hostile: orange-red
            "f": (0.25, 1.0, 0.3)}    # friendly: WoW green
+RING_COLOUR = (0.2, 0.72, 1.0)       # detection ring: retail stealth-detection blue
+RING_NAME = "tg_ring_d"
 SHAPE_ID = {"line": 1, "cone": 2, "nova": 3, "donut": 4}
 EDGE = {"nova": 0.035, "donut": 0.035, "cone": 0.03, "line": 0.12}   # rim width, model units
 PAD = 0.06   # clear margin around the shape in the texture / quad, share of the box span per axis
@@ -167,10 +176,13 @@ def track(blob, interp, times, values, vfmt):
     return struct.pack("<hhIIII", interp, -1, 1, ts, 1, vs)
 
 
-def model(name, layers, start, box, colour, duration, texnames, fade=False):
-    """One mark model + its skin. fade: the fill's transparency goes 0 -> 1 over `duration` instead of growing."""
+def model(name, layers, start, box, colour, duration, texnames, fade=False, vanish=False):
+    """One mark model + its skin. fade: the fill's transparency goes 0 -> 1 over `duration` instead of growing.
+    vanish (1.2): every layer goes clear the moment the fill ends, on the client's own clock. The client fades any object
+    the server destroys, and a mark still fading under the attack's visual looked wrong (play test 2026-11-29); now the
+    mark is filled, then gone, then the visual lands (the server removes it at FillMs, the hit follows 150 ms later)."""
     blob = Blob()
-    hold = 2000
+    hold = 10000 if vanish else 2000   # vanish: the loop must not start the fill again before the object is gone
     total = duration + hold
     x0, y0, x1, y1 = box
     z0, z1 = -0.1, 0.1
@@ -214,9 +226,15 @@ def model(name, layers, start, box, colour, duration, texnames, fade=False):
         fn = ("%s\\%s" % (FOLDER, texnames[key])).encode() + b"\0"
         texrecs += struct.pack("<IIII", 0, 0, len(fn), blob.put(fn))
     h["textures"] = blob.arr(texrecs, 3)
-    weights = track(blob, 0, [0], [32767], "<h")
+    if vanish:   # interpolation 0 = none: the value holds until the next key, so the step is exact
+        weights = track(blob, 0, [0, duration], [32767, 0], "<h")
+    else:
+        weights = track(blob, 0, [0], [32767], "<h")
     if fade:
-        weights += track(blob, 1, [0, duration, total], [0, 32767, 32767], "<h")
+        if vanish:
+            weights += track(blob, 1, [0, duration, duration + 1, total], [0, 32767, 0, 0], "<h")
+        else:
+            weights += track(blob, 1, [0, duration, total], [0, 32767, 32767], "<h")
     h["texture_weights"] = blob.arr(weights, 2 if fade else 1)
     h["replaceable_lookup"] = blob.arr(struct.pack("<h", -1), 1)
     # material: unlit 0x1, unfogged 0x2, two-sided 0x4, no depth write 0x10; blend 2 = alpha
@@ -315,6 +333,65 @@ def sql(vs, boxes, display_base, display_last, go_base, go_last):
     return "\n".join(lines) + "\n"
 
 
+def ring_sql(entry, display):
+    """The ring creature: a copy of the Invisible Stalker (15214) with the ring display, a ground unit, not selectable."""
+    return "\n".join([
+        "-- Detection ring creature %d (display %d = %s, client rows in CreatureDisplayInfo / CreatureModelData)." % (entry, display, RING_NAME),
+        "DELETE FROM `creature_template_model` WHERE `CreatureID` = %d;" % entry,
+        "DELETE FROM `creature_template_movement` WHERE `CreatureId` = %d;" % entry,
+        "DELETE FROM `creature_template` WHERE `entry` = %d;" % entry,
+        "DROP TEMPORARY TABLE IF EXISTS `tmp_ground_telegraph_ring`;",
+        "CREATE TEMPORARY TABLE `tmp_ground_telegraph_ring` LIKE `creature_template`;",
+        "INSERT INTO `tmp_ground_telegraph_ring` SELECT * FROM `creature_template` WHERE `entry` = 15214;",
+        "UPDATE `tmp_ground_telegraph_ring` SET `entry` = %d, `name` = 'Detection Ring', `subname` = '', `flags_extra` = `flags_extra` & ~128,"
+        " `unit_flags` = `unit_flags` | 2 | 33554432, `AIName` = '', `ScriptName` = 'npc_ground_telegraph_ring';" % entry,
+        "INSERT INTO `creature_template` SELECT * FROM `tmp_ground_telegraph_ring`;",
+        "DROP TEMPORARY TABLE `tmp_ground_telegraph_ring`;",
+        "INSERT INTO `creature_template_model` (`CreatureID`, `Idx`, `CreatureDisplayID`, `DisplayScale`, `Probability`, `VerifiedBuild`)"
+        " VALUES (%d, 0, %d, 1, 1, 0);" % (entry, display),
+        "INSERT INTO `creature_template_movement` (`CreatureId`, `Ground`, `Swim`, `Flight`, `Rooted`, `Chase`, `Random`, `InteractionPauseTimer`)"
+        " VALUES (%d, 1, 0, 0, 0, 0, 0, NULL);" % entry,
+        "-- the core refuses a creature whose display has no creature_model_info row",
+        "DELETE FROM `creature_model_info` WHERE `DisplayID` = %d;" % display,
+        "INSERT INTO `creature_model_info` (`DisplayID`, `BoundingRadius`, `CombatReach`, `Gender`, `DisplayID_Other_Gender`, `VerifiedBuild`)"
+        " VALUES (%d, 0.1, 0.1, 2, 0, 0);" % display]) + "\n"
+
+
+def creature_rows(base_dir, out_dir, display, model_id, box):
+    """CreatureModelData (28 fields) and CreatureDisplayInfo (16 fields): base + the ring's row (replaced if present)."""
+    f = lambda v: struct.unpack("<I", struct.pack("<f", v))[0]
+    x0, y0, x1, y1 = box
+    outs = []
+    for kind, nfield in (("CreatureModelData", 28), ("CreatureDisplayInfo", 16)):
+        d = DBC(os.path.join(base_dir, kind + ".dbc"))
+        assert d.nfield == nfield, "%s: %d fields, not a 3.3.5a %s.dbc" % (kind, d.nfield, kind)
+        w = DBCWriter(d)
+        rid = model_id if kind == "CreatureModelData" else display
+        w.add_record(rid)
+        rec = d.by_id[rid]
+        rec[1:] = [0] * (nfield - 1)
+        if kind == "CreatureModelData":
+            rec[1] = 0x3                                  # as InvisibleStalker / Ghost: no blob shadow, no footprints
+            rec[2] = w.add_string("%s\\%s.mdx" % (FOLDER, RING_NAME))
+            rec[3] = 1                                    # SizeClass
+            rec[4] = f(1.0)                               # ModelScale
+            rec[14], rec[15] = f(0.01), f(0.01)           # collision width / height: tiny
+            # the unit's blob shadow is sized by this GeoBox (tested 2026-11-28): keep it tiny, so the only shadow is a
+            # small one hidden under the watcher's feet. The M2's own bounds stay full size (culling).
+            for k, val in enumerate((-0.05, -0.05, -0.05, 0.05, 0.05, 0.05)):
+                rec[17 + k] = f(val)
+            rec[23], rec[24] = f(1.0), f(1.0)             # world / attached effect scale
+        else:
+            rec[1] = model_id
+            rec[4] = f(1.0)                               # CreatureModelScale
+            rec[5] = 255                                  # alpha
+        p = os.path.join(out_dir, "DBFilesClient", kind + ".dbc")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        w.write(p)
+        outs.append(p)
+    return outs
+
+
 def dbc_rows(base_path, vs, boxes, display_base, display_last):
     d = DBC(base_path)
     assert d.nfield == 19, "%s: %d fields, not a 3.3.5a GameObjectDisplayInfo.dbc" % (base_path, d.nfield)
@@ -339,6 +416,10 @@ def main():
     ap.add_argument("--display-last", type=int, default=9999, help="last id of the display block (rows in it are replaced)")
     ap.add_argument("--go-base", type=int, default=9530000, help="first gameobject_template entry (default 9530000)")
     ap.add_argument("--go-last", type=int, default=9530899, help="last entry of the gameobject block (default 9530899)")
+    ap.add_argument("--creature-base", help="folder with the client's current CreatureDisplayInfo.dbc + CreatureModelData.dbc (ring rows)")
+    ap.add_argument("--ring-display", type=int, default=99000, help="CreatureDisplayInfo id of the ring (default 99000)")
+    ap.add_argument("--ring-model", type=int, default=99000, help="CreatureModelData id of the ring (default 99000)")
+    ap.add_argument("--ring-entry", type=int, default=9530997, help="creature_template entry of the ring (default 9530997)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -356,11 +437,20 @@ def main():
                 files[tex[k]] = dxt5_blp(img)
             cache[key] = (quads(pbox), start, pbox, tex)
         layers, start, box, tex = cache[key]
-        m2, skin = model(v["name"], layers, start, box, COLOURS[v["col"]], v["dur"], tex, fade=v["shape"] == "donut")
+        m2, skin = model(v["name"], layers, start, box, COLOURS[v["col"]], v["dur"], tex, fade=v["shape"] == "donut", vanish=True)
         files[v["name"] + ".m2"] = m2
         files[v["name"] + "00.skin"] = skin
         boxes[v["name"]] = box
+    # the detection ring: the nova's rim texture alone (area and fill fully clear), blue, static
+    start, box = shape_box("nova", 0)
+    pbox = padded(box)
+    files["tgp_ring_clear.blp"] = dxt5_blp(Image.new("RGBA", tex_size("nova")))
+    rtex = {"area": "tgp_ring_clear.blp", "edge": cache[("nova", 0)][3]["edge"], "fill": "tgp_ring_clear.blp"}
+    m2, skin = model(RING_NAME, quads(pbox), (1.0, 1.0), pbox, RING_COLOUR, 1000, rtex)
+    files[RING_NAME + ".m2"] = m2
+    files[RING_NAME + "00.skin"] = skin
     text = sql(vs, boxes, args.display_base, args.display_last, args.go_base, args.go_last)
+    text += ring_sql(args.ring_entry, args.ring_display)
     print("variants %d (displays %d-%d, gameobjects %d-%d), files %d" % (len(vs), vs[0]["display"], vs[-1]["display"],
                                                                            vs[0]["go"], vs[-1]["go"], len(files)))
     if args.dry_run:
@@ -381,6 +471,8 @@ def main():
         os.makedirs(os.path.dirname(dbcp), exist_ok=True)
         dbc_rows(args.base, vs, boxes, args.display_base, args.display_last).write(dbcp)
         outs.append(dbcp)
+    if args.creature_base:
+        outs += creature_rows(args.creature_base, args.out, args.ring_display, args.ring_model, pbox)
     hsh = hashlib.sha256()
     for fn in sorted(files):
         hsh.update(fn.encode() + files[fn])

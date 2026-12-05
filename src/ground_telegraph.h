@@ -25,6 +25,10 @@
 
 #include "ObjectGuid.h"
 
+#include <functional>
+
+class Creature;
+class Player;
 class WorldObject;
 
 namespace GroundTelegraph
@@ -68,6 +72,22 @@ namespace GroundTelegraph
     uint32 HitMs(Mark const& m);
     // Exact hit test on the ground plane.
     bool Contains(Mark const& m, float px, float py);
+    // ---- Detection ring (1.2): a thin blue ring that follows a watcher creature, like retail's stealth detection radius.
+    // The ring is a creature (entry RING_ENTRY, display from tools/telegraph_assets.py) that follows the watcher; the
+    // watcher's own stealth detection is untouched, so give watchers a passive react state or a faction that does not
+    // aggro if the ring is to be the only rule. While the watcher is stunned (Sap, Gouge), confused (Blind), fleeing,
+    // in combat or dead, the ring is hidden and sees nothing.
+    constexpr uint32 RING_ENTRY = 9530997;
+    // A stealthed, living, non-GM player inside the ring (2D, within 8 yd of the watcher's height, in its line of sight) is "spotted": the
+    // handler runs (once per player per 5 s). Default handler: the watcher emotes, faces the player, stealth breaks.
+    using SpotHandler = std::function<void(Creature* watcher, Player* player)>;
+    // Puts a ring of `radius` yd on the watcher (replaces one it had). detect = false: the ring is only drawn.
+    ObjectGuid AttachRing(Creature* watcher, float radius, bool detect = true);
+    void DetachRing(Creature* watcher);
+    // One handler for all rings (a zone script sets it once at startup); an empty function restores the default.
+    void SetSpotHandler(SpotHandler handler);
+    void DefaultSpot(Creature* watcher, Player* player);
+
     // Reloads ground_telegraph_variant and the boss tables; returns the number of mark variants.
     uint32 Reload();
     bool Available();

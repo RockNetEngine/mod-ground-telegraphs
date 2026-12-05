@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0 (2026-12-05)
+
+Tested in game on an AzerothCore Playerbots server (rogue and warlock class chains, 2026-11-29 to 2026-12-05).
+- Detection ring: a player is spotted only in the watcher's line of sight (no spotting through floors or walls).
+- Marks under a ceiling (basements, ship decks, tower floors) lie on the floor of the origin, not on the floor above.
+- A mark is anchored at its origin's floor (the caster's feet) and tilted only to the floor right around it (samples 3 yd out, any sample more than 1.5 yd off ignored). Before, a wall, step or crate near the shape's middle tilted or buried the whole mark. `.groundmark tilt 0|1` (flat / tilted) and `.groundmark debug 0|1` (a log line per mark) for testing.
+- Marks go clear the moment their fill ends, on the client's own clock (a texture-weight step baked into the models; the sequence holds 10 s so the fill never loops). The client fades every destroyed object, so a server-side removal always showed the mark fading under the attack visual. Regenerate the models (`tools/telegraph_assets.py`) and rebuild the client patch.
+- A melee boss's cone and line start under the boss, not at its edge (where its target stands).
+- A melee or chasing boss stands still while its marks are down (the mark had stayed behind while it chased).
+- `ground_telegraph_boss.yield_home`: a sparring boss walks home after yielding (template faction and npc flags back) instead of leaving.
+- Boss attack `visual_mode` 6 (art): one kit at the cone's apex, turned along the cone, scaled by `visual_scale` (cone art such as the shockwave sweeps).
+- Detection ring: `GroundTelegraph::AttachRing` / `DetachRing` / `SetSpotHandler`, ring creature 9530997 (display 99000, a blue static rim made by `tools/telegraph_assets.py --creature-base`), `.groundmark watch [radius] [detect]` / `.groundmark unwatch`. Spots stealthed players inside the ring; hidden while the watcher is stunned, confused, fleeing, in combat or dead.
+
 ## 1.1.1 (2026-11-28)
 
 ### Fixed

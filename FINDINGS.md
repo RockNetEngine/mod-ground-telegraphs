@@ -109,6 +109,28 @@ We generated every model from scratch in Python (`tools/telegraph_assets.py`). T
 - Stock beams can carry attributes that hide them (`DO_NOT_DISPLAY`, `ON_NEXT_SWING`); a beam drawn by a channel kit only
   shows while the spell is channelled.
 
+- **The client fades every object the server destroys**, despawn or not, and a scale change sent just before the destroy
+  did not show either (1.2 play test). To end a mark at an exact moment, put the end in the model: a texture-weight track
+  with interpolation 0 (none) that steps from 32767 to 0 when the fill ends, and a sequence long enough that the loop
+  never restarts the fill before the object is gone. *(1.2, in test.)*
+- **Fit a mark to the floor at its origin, not around the shape's middle.** Height samples far out can land on a wall, a
+  crate or a lower ledge; a plane through them tilted or buried the whole mark. Anchor the plane at the origin and take
+  the slope from samples close to it, ignoring any that differ much from the origin's floor. *(1.2, in test.)*
+
+## 4c. A projected mark on a moving creature: the detection ring (1.2)
+
+- **A projected-texture model works as a creature display.** A creature whose CreatureModelData points at a mark model
+  paints it on the ground under the creature like the gameobject marks; object scale sizes it (the ring is 1 yd at scale
+  1). That is how a mark can move: the ring creature walks with the creature it belongs to.
+- **The core needs a `creature_model_info` row for every display a creature uses**; without it the creature does not
+  load ("has no model ... defined in table `creature_template_model`", which names the wrong table).
+- **Don't use MoveFollow to keep it centred.** A follower stops at a distance that includes both objects' sizes, and at
+  scale 8 that was several yards ahead of or behind the watcher. Copy the watcher's spline instead: same final point, speed
+  scaled so both arrive together; slide onto the watcher when it stands still.
+- **The unit's blob shadow is sized by the CreatureModelData GeoBox** (fields 17-22) times the object scale, not by the
+  M2's own bounds, the collision size or the model flags (tested: flags 0x3 like the Invisible Stalker kept the shadow).
+  A GeoBox of +-0.05 leaves only a tiny shadow under the watcher's feet; the M2 keeps its full bounds for culling.
+
 ## 5. Reproduce it
 
 `.groundmark nova 10` (GM; `.telegraph` before 1.1) draws a 10 yd nova at your feet once the module and its client patch are installed. The
