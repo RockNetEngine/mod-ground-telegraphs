@@ -38,6 +38,32 @@ if (GroundTelegraph::Contains(m, player->GetPositionX(), player->GetPositionY())
     /* hit the player */;
 ```
 
+## Your own boss AI on the kit (1.3)
+
+`ground_telegraph_boss.h` exposes the data-driven boss as `GroundTelegraphBossAI` (a `ScriptedAI`). A script with its own logic
+derives from it, keeps its rows in `ground_telegraph_attack` (no `ScriptName` change), calls the base `Reset` / `JustDied` /
+`OnSpellCast` / `OnSpellFailed` it overrides, and calls `UpdateAttacks(diff)` from its `UpdateAI` (true while a cast attack is
+being cast: skip melee and own casts). `AttacksBusy()` is true while marks are down or a cast attack runs; `CancelAttacks()` clears.
+
+```cpp
+#include "ground_telegraph_boss.h"
+
+struct my_boss_ai : public GroundTelegraphBossAI
+{
+    my_boss_ai(Creature* c) : GroundTelegraphBossAI(c) { }
+    void UpdateAI(uint32 diff) override
+    {
+        if (!UpdateVictim())
+            return;
+        if (UpdateAttacks(diff))
+            return;
+        if (!AttacksBusy())
+            { /* own casts */ }
+        DoMeleeAttackIfReady();
+    }
+};
+```
+
 ## Data-driven bosses
 
 Give a creature `ScriptName = 'npc_ground_telegraph_boss'` and add rows. A full example (creature 9530998 with every
@@ -53,6 +79,22 @@ shape) is in `data/sql/examples/example_boss.sql`; run it by hand and `.npc add 
 | `visual_caster` | invisible creature that plays `visual_kit` (0 = 9530999) |
 | `death_summon`, `death_x/y/z/o`, `death_despawn_s` | summon a creature there when the boss dies |
 | `walker_entry`, `walker_x/y/z`, `walker_say` | when the boss dies, the nearest creature of that entry walks there and leaves |
+| `yield_home` | 1 = after yielding it walks home and is itself again (template faction and npc flags), no despawn |
+| `summon_path` | a SmartAI `waypoints` path the boss walks when it is summoned (0 = none) |
+
+A `yield_say` (or gossip `say`) containing `%s` is sent as an emote (the client puts the name in), otherwise the boss says it.
+
+`ground_telegraph_gossip` (optional, 1.3): options of the boss's own gossip menu. The menu, its texts and its conditions stay in
+the core tables (`gossip_menu`, `gossip_menu_option`, `conditions`); this table only says what a chosen `option_id` does.
+
+| column | meaning |
+|---|---|
+| `entry`, `option_id` | the boss and the `gossip_menu_option.OptionID` |
+| `action` | 1 fight: the boss turns `faction` and attacks the player (the template faction and npc flags come back on evade or `yield_home`); 2 talk |
+| `faction` | fight: the faction for the fight (default 14) |
+| `credit`, `say`, `despawn_s` | talk: kill credit of `credit` (0 = none), a line, leave after `despawn_s` seconds (0 = stay) |
+
+A sparring partner: friendly template faction + npcflag 1 + a gossip menu, a fight row (option 0), `yield_pct` and `yield_home` 1.
 
 `ground_telegraph_attack` (one row per attack; each has its own timer; one attack at a time)
 

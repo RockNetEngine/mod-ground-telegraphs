@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 (2026-12-06)
+
+Tested in game on an AzerothCore Playerbots server (class chain bosses, 2026-12-06).
+- The boss AI is public: `ground_telegraph_boss.h` declares `GroundTelegraphBossAI`. Other modules derive from it and call
+  `UpdateAttacks(diff)` from their own `UpdateAI` (also `AttacksBusy()`, `CancelAttacks()`), so a scripted boss gets the
+  telegraphed attacks of its `ground_telegraph_attack` rows without giving up its own logic. Behaviour of
+  `npc_ground_telegraph_boss` itself is unchanged.
+- `ground_telegraph_gossip` (new, optional): gossip options of a boss: fight (turn a faction and attack; the template faction
+  comes back on evade) or talk (kill credit, a line, despawn). For sparring partners that start the fight from a menu.
+- `ground_telegraph_boss.summon_path`: a SmartAI `waypoints` path walked when the boss is summoned.
+- A `yield_say` with `%s` is sent as an emote.
+- `ground_telegraph_00_base.sql` now creates `yield_home` and `summon_path` too (a fresh install ran the dated ALTER files before
+  the base table existed).
+
 ## 1.2.0 (2026-12-05)
 
 Tested in game on an AzerothCore Playerbots server (rogue and warlock class chains, 2026-11-29 to 2026-12-05).

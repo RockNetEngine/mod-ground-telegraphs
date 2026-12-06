@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS `ground_telegraph_boss` (
   `chase_dist` FLOAT NOT NULL DEFAULT 0 COMMENT 'caster: 0 = rooted in place, > 0 = keeps this distance',
   `yield_pct` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '> 0: at this health % it gives up (kill credit, turns friendly, leaves)',
   `yield_say` VARCHAR(255) NOT NULL DEFAULT '',
+  `yield_home` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '1 = after yielding it walks home and is itself again (no despawn)',
+  `summon_path` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'waypoint path walked when the boss is summoned (0 = none)',
   `visual_caster` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'invisible creature that plays visual_kit; 0 = 9530999',
   `death_summon` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'creature summoned at death_x/y/z/o when the boss dies',
   `death_x` FLOAT NOT NULL DEFAULT 0,
